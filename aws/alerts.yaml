@@ -1,0 +1,339 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Store TowerSense Gold alerts and monitor Lambda errors.
+Parameters:
+  ZoneA:
+    Type: AWS::EC2::AvailabilityZone::Name
+  ZoneB:
+    Type: AWS::EC2::AvailabilityZone::Name
+Resources:
+  Alerts:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Store one alert per batch and tower so reruns update the drop percentage.
+        must:
+          - Use batch_id and tower_id as string partition and sort keys, respectively.
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+      AttributeDefinitions:
+        - AttributeName: batch_id
+          AttributeType: S
+        - AttributeName: tower_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: batch_id
+          KeyType: HASH
+        - AttributeName: tower_id
+          KeyType: RANGE
+
+  LogsKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Encrypt Lambda logs and SNS alarm messages with the same rotating key.
+    Properties:
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIAMPermissions
+            Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowErrorAlarmNotifications
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action:
+              - kms:GenerateDataKey*
+              - kms:Decrypt
+            Resource: '*'
+            Condition:
+              ArnEquals:
+                aws:SourceArn:
+                  Fn::Sub: 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-errors'
+          - Sid: AllowAlertLogs
+            Effect: Allow
+            Principal:
+              Service:
+                Fn::Sub: 'logs.${AWS::Region}.${AWS::URLSuffix}'
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+            Resource: '*'
+            Condition:
+              ArnEquals:
+                kms:EncryptionContext:aws:logs:arn:
+                  Fn::Sub: 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}'
+
+  Logs:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      KmsKeyId:
+        Fn::GetAtt: [LogsKey, Arn]
+      LogGroupName:
+        Fn::Sub: '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 14
+
+  AlertVpc:
+    Type: AWS::EC2::VPC
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Isolate the alert writer from the public internet.
+    Properties:
+      CidrBlock: 10.42.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+
+  AlertRoutes:
+    Type: AWS::EC2::RouteTable
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Route both private subnets to DynamoDB without an internet gateway.
+    Properties:
+      VpcId: {Ref: AlertVpc}
+
+  AlertSubnetA:
+    Type: AWS::EC2::Subnet
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Give the writer a private subnet in availability zone 1 of the selected region.
+    Properties:
+      VpcId: {Ref: AlertVpc}
+      CidrBlock: 10.42.0.0/25
+      MapPublicIpOnLaunch: false
+      AvailabilityZone:
+        Ref: ZoneA
+
+  AlertRouteA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Associate AlertSubnetA with the route table that provides private access to DynamoDB through the gateway endpoint.
+    Properties:
+      SubnetId: {Ref: AlertSubnetA}
+      RouteTableId: {Ref: AlertRoutes}
+
+  AlertSubnetB:
+    Type: AWS::EC2::Subnet
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Give the writer a private subnet in availability zone 2 of the selected region.
+    Properties:
+      VpcId: {Ref: AlertVpc}
+      CidrBlock: 10.42.0.128/25
+      MapPublicIpOnLaunch: false
+      AvailabilityZone:
+        Ref: ZoneB
+
+  AlertRouteB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Associate AlertSubnetB with the route table that provides private access to DynamoDB through the gateway endpoint.
+    Properties:
+      SubnetId: {Ref: AlertSubnetB}
+      RouteTableId: {Ref: AlertRoutes}
+
+  DynamoEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow private writes to the alerts table without a NAT gateway.
+    Properties:
+      VpcId: {Ref: AlertVpc}
+      VpcEndpointType: Gateway
+      ServiceName:
+        Fn::Sub: 'com.amazonaws.${AWS::Region}.dynamodb'
+      RouteTableIds:
+        - Ref: AlertRoutes
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: dynamodb:PutItem
+            Resource:
+              Fn::GetAtt: [Alerts, Arn]
+
+  WriterSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow outbound HTTPS from the private writer without inbound connections.
+    Properties:
+      GroupDescription: Alert writer HTTPS
+      VpcId: {Ref: AlertVpc}
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  WriterRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow the Lambda function to save tower alerts and write CloudWatch logs.
+        must:
+          - Lambda must be able to assume this role and call dynamodb:PutItem on Alerts.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - Ref: WriterPolicy
+
+  WriterPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Grant the alert writer access to store tower alerts and emit Lambda logs.
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - ec2:CreateNetworkInterface
+              - ec2:DescribeNetworkInterfaces
+              - ec2:DescribeSubnets
+              - ec2:DeleteNetworkInterface
+              - ec2:AssignPrivateIpAddresses
+              - ec2:UnassignPrivateIpAddresses
+            Resource: '*'
+          - Effect: Allow
+            Action: dynamodb:PutItem
+            Resource:
+              Fn::GetAtt: [Alerts, Arn]
+          - Effect: Allow
+            Action:
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource:
+              Fn::GetAtt: [Logs, Arn]
+
+  Writer:
+    Type: AWS::Lambda::Function
+    DependsOn: [AlertRouteA, AlertRouteB, DynamoEndpoint]
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Save the list of tower alerts sent by the Gold pipeline.
+        must:
+          - ALERT_TABLE must identify the DynamoDB table used by the handler.
+    Properties:
+      FunctionName:
+        Ref: AWS::StackName
+      Runtime: python3.12
+      Handler: index.handler
+      Role:
+        Fn::GetAtt: [WriterRole, Arn]
+      VpcConfig:
+        SecurityGroupIds:
+          - Fn::GetAtt: [WriterSecurityGroup, GroupId]
+        SubnetIds:
+          - Ref: AlertSubnetA
+          - Ref: AlertSubnetB
+      Timeout: 60
+      Environment:
+        Variables:
+          ALERT_TABLE:
+            Ref: Alerts
+      Code:
+        ZipFile: |
+          """Lambda receives the list of alerts from the Gold task."""
+          import os
+          from decimal import Decimal
+
+          import boto3
+
+
+          def handler(alerts, context):
+              table = boto3.resource("dynamodb").Table(os.environ["ALERT_TABLE"])
+              for alert in alerts:
+                  # The same batch and tower always update the same record.
+                  item = {
+                      "batch_id": alert["batch_id"],
+                      "tower_id": str(alert["tower_id"]),
+                      "drop_pct": Decimal(str(alert["drop_pct"])),
+                  }
+                  table.put_item(Item=item)
+                  print("Tower alert", item["batch_id"], item["tower_id"], item["drop_pct"])
+              return {"processed": len(alerts)}
+
+  ErrorNotifications:
+    Type: AWS::SNS::Topic
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deliver Lambda error alarm notifications to subscribed operators.
+    Properties:
+      DisplayName: TowerSense errors
+      KmsMasterKeyId:
+        Fn::GetAtt: [LogsKey, Arn]
+
+  ErrorNotificationsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - Ref: ErrorNotifications
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource:
+              Ref: ErrorNotifications
+            Condition:
+              ArnEquals:
+                aws:SourceArn:
+                  Fn::Sub: 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-errors'
+
+  Errors:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: ErrorNotificationsPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Flag failed alert processing when Lambda reports an error within five minutes.
+    Properties:
+      AlarmActions:
+        - Ref: ErrorNotifications
+      AlarmName:
+        Fn::Sub: '${AWS::StackName}-errors'
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value:
+            Ref: Writer
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  AlertTable:
+    Value:
+      Ref: Alerts
