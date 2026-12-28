@@ -12,7 +12,8 @@ from scripts import bronze, silver, gold
 def main():
     parser = argparse.ArgumentParser(description="Run one day of TowerSense")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
-    parser.add_argument("--rows", type=int, default=os.getenv("SESSION_COUNT", "10000"))
+    parser.add_argument("--rows", type=int, default=os.getenv("SESSION_COUNT", "1000000"),
+                        help="Session IDs before duplicates (default: %(default)s)")
     parser.add_argument("--step", default="all", choices=["all", "bronze", "silver", "gold"])
     options = parser.parse_args()
     day = str(options.date)
