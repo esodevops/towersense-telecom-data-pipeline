@@ -1,0 +1,41 @@
+services:
+  master:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: towersense:local
+    entrypoint: ["spark-class", "org.apache.spark.deploy.master.Master", "--host", "master"]
+
+  worker:
+    image: towersense:local
+    pull_policy: never
+    depends_on: [master]
+    entrypoint: ["spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2",
+                 "--memory", "2g", "--work-dir", "/tmp/work", "spark://master:7077"]
+    volumes:
+      - ./data:/opt/towersense/data
+
+  airflow:
+    image: towersense:local
+    pull_policy: never
+    command: standalone
+    depends_on: [worker]
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: ./.env
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      MASTER_URL: spark://master:7077
+      SPARK_LOCAL_HOSTNAME: airflow
+      TF_DATA_DIR: /opt/airflow/terraform-data
+      TF_IN_AUTOMATION: "true"
+    volumes:
+      - ./data:/opt/towersense/data
+      - airflow_home:/opt/airflow
+      - ./aws:/opt/towersense/aws:ro
+      - ./terraform:/opt/towersense/terraform
+      - ./dags/towersense.py:/opt/airflow/dags/towersense.py:ro
+
+volumes:
+  airflow_home:

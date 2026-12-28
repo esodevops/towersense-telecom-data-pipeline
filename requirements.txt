@@ -1,0 +1,7 @@
+pyspark==3.5.5
+Faker==33.3.1
+boto3==1.36.26
+numpy==1.26.4
+setuptools==75.8.0
+apache-airflow==3.0.6
+apache-airflow-providers-standard==1.23.0

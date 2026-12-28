@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+data/
+logs/
+spark-warehouse/
+derby.log
+metastore_db/
+
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfplan
+terraform/alerts.zip
+
+venv/
