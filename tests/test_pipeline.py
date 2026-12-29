@@ -1,8 +1,11 @@
+from importlib import import_module
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
-from scripts.gold import mask, classify, predict
-from scripts.bronze import examples
+
+complaints = import_module("ai-ml.complaints")
+mask, classify, predict = complaints.mask, complaints.classify, complaints.predict
+examples = import_module("ai-ml.examples").examples
 
 
 class TestLabels(unittest.TestCase):
@@ -32,7 +35,7 @@ class TestStorage(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from pathlib import Path
         from contextlib import chdir
-        from scripts.cloud import publish
+        from src.cloud import publish
 
         bucket = resource.return_value.Bucket.return_value
         paths = {
@@ -80,7 +83,7 @@ class TestAlerts(unittest.TestCase):
     @patch.dict("os.environ", {"ALERT_FUNCTION": "example"})
     @patch("boto3.client")
     def test_lambda_error_stops_gold(self, client):
-        from scripts.cloud import send_alerts
+        from src.cloud import send_alerts
 
         client.return_value.invoke.return_value = {"FunctionError": "Unhandled", "Payload": client}
         with self.assertRaises(RuntimeError):

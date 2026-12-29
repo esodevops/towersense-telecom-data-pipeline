@@ -6,7 +6,7 @@ from datetime import date
 
 from pyspark.sql import SparkSession
 
-from scripts import bronze, silver, gold
+from src import bronze, silver, gold
 
 
 def main():

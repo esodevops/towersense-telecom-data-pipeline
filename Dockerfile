@@ -10,5 +10,6 @@ COPY requirements.txt .
 RUN grep -v '^apache-airflow' requirements.txt > /tmp/pipeline.txt && \
     pip install --no-cache-dir apache-airflow==2.10.5 -r /tmp/pipeline.txt
 COPY pipeline.py ./
-COPY scripts scripts
+COPY src src
+COPY ai-ml ai-ml
 COPY dags/towersense.py /opt/airflow/dags/towersense.py

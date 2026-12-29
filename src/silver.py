@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from pyspark.sql import functions as F
-from scripts import cloud
+from src import cloud
 
 
 def run(spark, day, size):

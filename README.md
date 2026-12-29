@@ -82,7 +82,7 @@ flowchart TD
     C --> N[SNS]
 ```
 
-[The entry point](pipeline.py) runs Bronze, Silver and Gold in order. Spark reads the **local** files in `data/`, including during Docker runs. [The AWS helper](scripts/cloud.py) copies outputs to S3 when enabled. A fresh machine needs the local inputs for the selected date before it can run Silver or Gold alone.
+[The entry point](pipeline.py) runs Bronze, Silver and Gold in order. Spark reads the **local** files in `data/`, including during Docker runs. [The AWS helper](src/cloud.py) copies outputs to S3 when enabled. A fresh machine needs the local inputs for the selected date before it can run Silver or Gold alone.
 
 ### Run individual tasks
 
@@ -108,7 +108,7 @@ Each run overwrites the selected date's output partitions. Other dates remain se
 
 ### Bronze · generate the source files
 
-[bronze.py](scripts/bronze.py) writes four linked CSV files, repeating every hundredth row. Session rows are written one at a time. The date seeds the random generator.
+[bronze.py](src/bronze.py) writes four linked CSV files, repeating every hundredth row. Session rows are written one at a time. The date seeds the random generator.
 
 | Source                   | IDs in the default batch | Business key      | Example fields                                    |
 | ------------------------ | -----------------------: | ----------------- | ------------------------------------------------- |
@@ -119,7 +119,7 @@ Each run overwrites the selected date's output partitions. Other dates remain se
 
 ### Silver · clean and validate
 
-[silver.py](scripts/silver.py) standardizes column names, trims whitespace and removes duplicate IDs. It normalizes names, provinces and South African telephone numbers, then converts timestamps and numeric fields.
+[silver.py](src/silver.py) standardizes column names, trims whitespace and removes duplicate IDs. It normalizes names, provinces and South African telephone numbers, then converts timestamps and numeric fields.
 
 - Missing keys, invalid dates and invalid phone numbers go to the rejects table.
 - Sessions must have a known subscriber and tower and a positive duration.
@@ -130,7 +130,9 @@ The `quality` table records input counts, unique rows, rejects and reason counts
 
 ### Gold · answer business questions
 
-[gold.py](scripts/gold.py) builds five Parquet tables and checks totals and complaint labels before publishing alerts.
+[gold.py](src/gold.py) builds five Parquet tables and checks totals and complaint labels before publishing alerts.
+
+The [ai-ml](ai-ml/) folder contains [tower clustering](ai-ml/towers.py), [complaint classification](ai-ml/complaints.py), [Bedrock integration](ai-ml/bedrock.py) and [training examples](ai-ml/examples.py) shared with Bronze.
 
 | Table                   | What one row represents | What to look for                                             |
 | ----------------------- | ----------------------- | ------------------------------------------------------------ |
