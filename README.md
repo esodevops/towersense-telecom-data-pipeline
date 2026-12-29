@@ -372,3 +372,27 @@ python pipeline.py --help
 docker compose config --quiet
 terraform -chdir=terraform fmt -check
 ```
+
+## CI and Docker Hub
+
+[GitHub Actions](.github/workflows/ci.yml) checks pushes to `ci-pipeline` and pull requests targeting `main`. It validates Terraform and Compose, builds the image, then runs the unit tests, CLI check and Airflow DAG import inside that image without network access. CI does not provision AWS or run the DAGs.
+
+Only successful pushes to `ci-pipeline` publish images. Create a Docker Hub repository named `towersense` under your username and add two repository secrets under **GitHub → Settings → Secrets and variables → Actions**.
+
+- `DOCKERHUB_USERNAME` is your Docker Hub username.
+- `DOCKERHUB_TOKEN` is a Docker Hub access token with read and write permissions.
+
+Missing credentials produce a warning and skip publishing. After adding them, rerun the branch workflow or push another commit. The image gets the tags `ci` and `ci-<full-commit-sha>`. Merging into main does not publish `latest`.
+
+To reproduce the image checks from the project root, run `docker build -t towersense:ci .` followed by `bash .github/test-image.sh`.
+
+CI tests both `linux/amd64` and `linux/arm64` before publishing. Docker selects the matching variant from either shared tag. Each run also leaves two architecture-specific `build-*` tags in Docker Hub. Linux hosts and Docker Desktop on macOS and Windows can use these images with Linux containers enabled. Apple Silicon uses ARM64 directly.
+
+To use the published image, complete the local configuration above and run the following from the matching checkout. Sign in with `docker login` first for private images. Compose mounts the local DAG over the bundled copy.
+
+```bash
+IMAGE=your-dockerhub-username/towersense:ci
+docker pull "$IMAGE"
+docker tag "$IMAGE" towersense:local
+docker compose up -d --no-build
+```

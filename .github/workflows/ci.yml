@@ -1,0 +1,75 @@
+name: TowerSense CI
+
+on:
+  push:
+    branches: [ci-pipeline]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: towersense-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+      - run: terraform -chdir=terraform fmt -check
+      - run: terraform -chdir=terraform init -backend=false -input=false
+      - run: terraform -chdir=terraform validate
+
+  image:
+    needs: terraform
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate Compose
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and test both Linux architectures
+        run: |
+          for arch in amd64 arm64; do
+            export DOCKER_DEFAULT_PLATFORM="linux/$arch"
+            docker buildx build --platform "$DOCKER_DEFAULT_PLATFORM" --load \
+              --provenance=false -t "towersense:ci-$arch" .
+            bash .github/test-image.sh "towersense:ci-$arch"
+          done
+      - name: Publish tested image to Docker Hub
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci-pipeline'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo "::warning::Docker Hub publishing skipped. Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in Actions secrets."
+            exit 0
+          fi
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+          image="$DOCKERHUB_USERNAME/towersense"
+          # Use unique staging tags so both final tags reference the tested builds.
+          refs=()
+          for arch in amd64 arm64; do
+            ref="$image:build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$arch"
+            docker tag "towersense:ci-$arch" "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create \
+            -t "$image:ci-$GITHUB_SHA" -t "$image:ci" "${refs[@]}"
+          docker buildx imagetools inspect "$image:ci-$GITHUB_SHA" --raw |
+            jq -e '([.manifests[].platform | .os + "/" + .architecture] |
+              contains(["linux/amd64", "linux/arm64"]))'
