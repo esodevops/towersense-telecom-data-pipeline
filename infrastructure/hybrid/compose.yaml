@@ -1,0 +1,34 @@
+# Only start this isolated scheduler when setting up a new deployment.
+name: towersense-setup
+services:
+  setup:
+    build:
+      context: ../..
+    command: standalone
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/setup-dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AWS_DEFAULT_REGION: eu-north-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Export a local AWS session}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Export a local AWS session}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      EXPECTED_ACCOUNT: ${EXPECTED_ACCOUNT:?Specify the target AWS account}
+      TF_VAR_private_subnet_id: ${PRIVATE_SUBNET_ID:?Specify the private subnet}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TOWERSENSE_SETUP: "true"
+    volumes:
+      - setup_home:/opt/airflow
+      - ../../dags/towersense_setup.py:/opt/setup-dags/towersense_setup.py:ro
+      - ../bootstrap:/opt/infra/bootstrap
+      - ../production:/opt/infra/production:ro
+      - ../terraform:/opt/infra/terraform:ro
+      - ../aws:/opt/infra/aws:ro
+      - ../deploy:/opt/infra/deploy:ro
+      - ../hybrid:/opt/infra/hybrid:ro
+volumes:
+  setup_home:

@@ -2,7 +2,7 @@
 
 TowerSense helps Duma Mobile investigate dropped calls, weak signals and customer complaints. It generates a day of synthetic telecom data, cleans it with PySpark, and produces reports and tower alerts. The [project brief](docs/towersense.pdf) describes the business case.
 
-**Start locally.** You can run all three data tasks and query their results without an AWS account, Docker or a database server. For scheduled runs, Airflow starts Terraform first and then runs the same Python tasks on a Docker Spark cluster.
+**Start locally.** You can run all three data tasks and query their results without an AWS account, Docker or a database server. For [production](#cicd-on-ec2), GitHub Actions provisions AWS and Airflow schedules the three daily Spark tasks.
 
 [Quick start](#quick-start) · [Data pipeline](#data-pipeline) · [SQL examples](#query-the-data) · [Docker](#spark-in-docker) · [AWS](#aws-setup) · [Airflow](#schedule-with-airflow) · [Cleanup](#clean-up-aws) 
 
@@ -250,16 +250,16 @@ At `>>>`, confirm the connection with `spark.sparkContext.master` and use the SQ
 
 ## AWS setup
 
-**AWS is optional for local Python runs. The scheduled Airflow DAG provisions AWS resources.** Review the plan and potential charges before enabling it. Set a budget and use a dedicated training account. The templates do not configure a budget or automatic expiry for S3 data.
+**For automated EC2 deployments, skip to [CI/CD on EC2](#cicd-on-ec2).** This section describes the separate local Terraform and Airflow workflow. Review the plan and potential charges before enabling it. Set a budget and use a dedicated training account. The templates do not configure a budget or automatic expiry for S3 data.
 
 | File                                        | Responsibility                                                                                                                             |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| [terraform/main.tf](terraform/main.tf)       | Private S3 bucket with AES256 encryption, public access blocked and three layer prefixes                                                   |
-| [terraform/alerts.tf](terraform/alerts.tf)   | Select two availability zones and manage the `towersense-cli-alerts` CloudFormation stack                                                |
-| [aws/alerts.yaml](aws/alerts.yaml)           | Define the Lambda handler, DynamoDB table, IAM permissions, private subnets, DynamoDB gateway endpoint, KMS key, logs, alarm and SNS topic |
-| [terraform/cleanup.py](terraform/cleanup.py) | Preview or remove project resources tracked by local Terraform state                                                                       |
+| [infrastructure/terraform/main.tf](infrastructure/terraform/main.tf)       | Private S3 bucket with AES256 encryption, public access blocked and three layer prefixes                                                   |
+| [infrastructure/terraform/alerts.tf](infrastructure/terraform/alerts.tf)   | Select two availability zones and manage the `towersense-cli-alerts` CloudFormation stack                                                |
+| [infrastructure/aws/alerts.yaml](infrastructure/aws/alerts.yaml)           | Define the Lambda handler, DynamoDB table, IAM permissions, private subnets, DynamoDB gateway endpoint, KMS key, logs, alarm and SNS topic |
+| [infrastructure/terraform/cleanup.py](infrastructure/terraform/cleanup.py) | Preview or remove project resources tracked by local Terraform state                                                                       |
 
-The configured region is `eu-north-1`. The bucket name `towersense-bucket-esodevops` is fixed and must be globally available. For a **new deployment** in another account, choose a unique name in `terraform/main.tf` and update the matching safety check in `terraform/cleanup.py`. Changing an existing bucket name can cause replacement. Preserve `terraform/terraform.tfstate` and keep it out of Git.
+The configured region is `eu-north-1`. The bucket name `towersense-bucket-esodevops` is fixed and must be globally available. For a **new deployment** in another account, choose a unique name in `infrastructure/terraform/main.tf` and update the matching safety check in `infrastructure/terraform/cleanup.py`. Changing an existing bucket name can cause replacement. Preserve `infrastructure/terraform/terraform.tfstate` and keep it out of Git.
 
 ### Configuration
 
@@ -285,19 +285,19 @@ Use Terraform and the AWS CLI with a configured profile. Check the account befor
 export AWS_DEFAULT_REGION=eu-north-1
 export TF_VAR_region=$AWS_DEFAULT_REGION
 aws sts get-caller-identity
-terraform -chdir=terraform init
-terraform -chdir=terraform validate
-terraform -chdir=terraform plan
-terraform -chdir=terraform apply
-terraform -chdir=terraform output
+terraform -chdir=infrastructure/terraform init
+terraform -chdir=infrastructure/terraform validate
+terraform -chdir=infrastructure/terraform plan
+terraform -chdir=infrastructure/terraform apply
+terraform -chdir=infrastructure/terraform output
 ```
 
 ### Publish and verify one batch
 
 ```bash
-export S3_BUCKET=$(terraform -chdir=terraform output -raw bucket_name)
-export ALERT_FUNCTION=$(terraform -chdir=terraform output -raw alert_function)
-export ALERT_TABLE=$(terraform -chdir=terraform output -raw alert_table)
+export S3_BUCKET=$(terraform -chdir=infrastructure/terraform output -raw bucket_name)
+export ALERT_FUNCTION=$(terraform -chdir=infrastructure/terraform output -raw alert_function)
+export ALERT_TABLE=$(terraform -chdir=infrastructure/terraform output -raw alert_table)
 python pipeline.py --date 2026-12-01 --rows 10000
 aws s3 ls "s3://$S3_BUCKET/towersense/gold/"
 aws dynamodb query --table-name "$ALERT_TABLE" \
@@ -339,6 +339,8 @@ Stopping Docker leaves AWS resources in place. Rebuild the image after editing P
 
 ## Clean up AWS
 
+These cleanup commands apply only to local state. For CI deployments use the [production state](#production-state-and-cleanup).
+
 **Wait for the daily run to finish, then pause `towersense`.** Confirm there are no queued or running batches. Leave the main DAG paused after cleanup or the next run will recreate resources. Back up any data you want to keep.
 
 ### From Airflow
@@ -355,12 +357,12 @@ The terminal command does not check the Airflow scheduler. Pause the main DAG yo
 source venv/bin/activate
 export AWS_DEFAULT_REGION=eu-north-1
 export TF_VAR_region=$AWS_DEFAULT_REGION
-python terraform/cleanup.py
+python infrastructure/terraform/cleanup.py
 ```
 
-After reviewing the preview, the permanent removal command is `python terraform/cleanup.py --destroy`. It removes the layer files and applies the destroy plan, including the alert stack and its DynamoDB history. Local files remain. The script refuses unexpected resources, unfamiliar S3 prefixes and versioned buckets.
+After reviewing the preview, the permanent removal command is `python infrastructure/terraform/cleanup.py --destroy`. It removes the layer files and applies the destroy plan, including the alert stack and its DynamoDB history. Local files remain. The script refuses unexpected resources, unfamiliar S3 prefixes and versioned buckets.
 
-Verify with `terraform -chdir=terraform state list`. Empty output means no resources remain tracked in this state. If cleanup fails, retain the state file, correct the reported problem and preview again.
+Verify with `terraform -chdir=infrastructure/terraform state list`. Empty output means no resources remain tracked in this state. If cleanup fails, retain the state file, correct the reported problem and preview again.
 
 ## Tests
 
@@ -370,5 +372,139 @@ Run these checks from the project root with `venv` active. The unit tests mock A
 python -m unittest discover -s tests -v
 python pipeline.py --help
 docker compose config --quiet
-terraform -chdir=terraform fmt -check
+terraform -chdir=infrastructure/terraform fmt -check
 ```
+
+## CI/CD on EC2
+
+[GitHub Actions](.github/workflows/cicd.yml) checks pull requests to `main` and pushes to `cicd-pipeline`. Only pushes to `cicd-pipeline` publish and deploy. Merging into main does not enable production deployment from main.
+
+Terraform validation, Compose validation and tests inside both AMD64 and ARM64 images precede publication. Docker Hub gets architecture-specific staging tags plus `topdandy/towersense:cicd` and `cicd-<commit-sha>`. Deployment uses the immutable multi-platform digest. Local builds still default to `towersense:local`. To run the published image locally, use `TOWERSENSE_IMAGE=topdandy/towersense:cicd docker compose up -d --no-build --pull always`.
+
+### Hybrid setup with local Airflow
+
+Run this once for a fresh environment. The local scheduler provisions IAM, the data lake, alerts and EC2. A push to `cicd-pipeline` then delivers the containers. Production Airflow runs the daily batches. Your Mac can be off after the handoff.
+
+**Before starting**
+
+The setup applies Terraform automatically and creates billable resources. Review [bootstrap](infrastructure/bootstrap), [production](infrastructure/production) and both CloudFormation templates first. Existing stacks or buckets must be imported or migrated before use. Do not run the legacy local provisioning DAG or push a deployment during setup.
+
+1. Restrict the GitHub `production` environment to the protected `cicd-pipeline` branch. The host needs Docker Desktop, AWS CLI v2, GitHub CLI and jq. Sign in to GitHub with permission to set environment variables. Keep the existing repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. EC2 expects public pulls.
+2. Select a local AWS profile with IAM provisioning, infrastructure and Systems Manager access. Use a session that lasts through setup. From the project root, check the account and available subnets.
+
+```bash
+export AWS_PROFILE=sulaimon
+export AWS_DEFAULT_REGION=eu-north-1
+aws sts get-caller-identity
+aws iam list-open-id-connect-providers
+aws ec2 describe-subnets --query 'Subnets[].[SubnetId,VpcId,MapPublicIpOnLaunch]' --output table
+gh auth status
+```
+
+3. If this account already has an externally managed GitHub OIDC provider, set `reuse_github_provider = true` in `infrastructure/bootstrap/terraform.tfvars`. For an existing bootstrap state preserve its original choice. See the [bootstrap guide](infrastructure/bootstrap/README.md) for details. Skip its manual Terraform commands when using this launcher.
+4. Replace the placeholders below. Choose a subnet with public IP assignment disabled and outbound access to AWS, Docker Hub and Ubuntu repositories. The launcher checks the account and subnet settings. It cannot verify the outbound route in advance.
+
+```bash
+export EXPECTED_ACCOUNT=YOUR_12_DIGIT_ACCOUNT_ID
+export PRIVATE_SUBNET_ID=subnet-REPLACE
+bash infrastructure/hybrid/start.sh
+```
+
+The [setup DAG](dags/towersense_setup.py) runs once automatically on a dedicated local Airflow instance at [localhost:8081](http://localhost:8081). To sign in as admin, open another terminal and run
+
+```bash
+docker exec towersense-setup-setup-1 cat /opt/airflow/standalone_admin_password.txt
+```
+
+The launcher waits for SSM registration, updates `AWS_DEPLOY_ROLE_ARN` and `PRIVATE_SUBNET_ID` in the GitHub production environment and stops the setup containers. GitHub credentials stay on the host. Bootstrap state stays in `infrastructure/bootstrap/terraform.tfstate`. Back it up securely. Production uses the same versioned S3 state as CI. Both plan checks reject Terraform deletions and replacements. Changes inside CloudFormation can still replace resources.
+
+If setup fails, inspect the task logs and clear the failed task and downstream tasks after correcting the issue. Run the launcher again to resume monitoring. The persistent setup volume remembers the first run. Restarting it does not automatically repeat provisioning. To remove the setup container after an interrupted run, use `docker rm -f towersense-setup-setup-1` only after confirming Terraform is no longer running. Keep the setup volume and state files.
+
+### Automatic deployment
+
+After committing your changes, push from the project directory. This can create billable AWS resources including a t3.large and a 50 GiB encrypted disk.
+
+```bash
+git push -u origin cicd-pipeline
+```
+
+Follow **Actions → TowerSense CI/CD**. No manual CloudFormation launch, instance ID entry or Airflow trigger is needed for a fresh deployment.
+
+1. [state.sh](infrastructure/production/state.sh) creates or reuses a private, versioned state bucket. Terraform locks the state in S3.
+2. [Production Terraform](infrastructure/production/main.tf) plans the [data lake](infrastructure/terraform/main.tf), [alert stack](infrastructure/aws/alerts.yaml) and [EC2 stack](infrastructure/deploy/host.yaml). CI rejects Terraform deletions and replacements before applying the saved plan. This check cannot detect replacements inside CloudFormation updates.
+3. CI reads the instance ID, bucket and Lambda name from Terraform. It waits for SSM, then [send.sh](infrastructure/deploy/send.sh) delivers the release and [apply.sh](infrastructure/deploy/apply.sh) starts the tested image. An unhealthy release triggers an attempt to restore the previous containers. Infrastructure changes persist.
+4. The EC2 instance profile grants access to the project S3 prefix and alert function. In production the daily DAG starts unpaused on first creation and schedules Bronze → Silver → Gold. Airflow preserves an existing pause. A push deploys code without forcing another batch.
+
+To open Airflow, use the AWS CLI and Session Manager plugin with an authorized operator profile.
+
+```bash
+export AWS_DEFAULT_REGION=eu-north-1
+INSTANCE=$(aws cloudformation describe-stacks --stack-name towersense-host --query 'Stacks[0].Outputs[?OutputKey==`EC2InstanceId`].OutputValue' --output text)
+aws ssm start-session --target "$INSTANCE" --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["8080"],"localPortNumber":["18080"]}'
+```
+
+Open [Airflow](http://127.0.0.1:18080). In a separate Session Manager shell, run `sudo docker exec towersense-airflow-1 cat /opt/airflow/standalone_admin_password.txt` for the initial admin password.
+
+### Production state and cleanup
+
+Run [cleanup.py](infrastructure/cleanup/cleanup.py) from your Mac with an authorized operator profile. The GitHub role is deliberately insufficient. This tool is for the hybrid production deployment in `eu-north-1`. The [local-only cleanup](#clean-up-aws) handles the separate legacy state.
+
+| Mode | Removed | Preserved |
+|---|---|---|
+| `preview` (default) | Nothing | All resources |
+| `production` | Lake files and bucket, alert stack and history, host stack, retained root disk | Bootstrap IAM and versioned state bucket |
+| `full` | Production plus bootstrap-managed IAM, all state versions and the state bucket | Existing network, externally managed OIDC provider, local files and GitHub settings |
+
+**Before deleting anything**, stop deployment pushes and wait for GitHub Actions and setup runs to finish. Pause the production `towersense` DAG and wait for queued and running batches to finish. Back up any data, Terraform state and disk contents you need. A future push can recreate production. Destruction is permanent and can leave partial changes if AWS rejects a step.
+
+#### Step 1. Preview on your Mac
+
+From the repository root, replace the placeholders using the original account and private subnet. Keep your bootstrap state in `infrastructure/bootstrap/terraform.tfstate`.
+
+```bash
+source venv/bin/activate
+export AWS_PROFILE=sulaimon
+export AWS_DEFAULT_REGION=eu-north-1
+export EXPECTED_ACCOUNT=YOUR_12_DIGIT_ACCOUNT_ID
+export PRIVATE_SUBNET_ID=subnet-REPLACE
+aws sts get-caller-identity
+python infrastructure/cleanup/cleanup.py
+```
+
+Check the account, resource addresses, bucket file counts and disk IDs. The preview covers both scopes when bootstrap state is present. It does not send an SSM command or delete anything.
+
+#### Step 2. Choose one removal mode
+
+For a temporary teardown with the GitHub identity and Terraform backend available for redeployment, use
+
+```bash
+python infrastructure/cleanup/cleanup.py --mode production --confirm "DELETE production $EXPECTED_ACCOUNT"
+```
+
+For permanent teardown including bootstrap and remote state, use
+
+```bash
+python infrastructure/cleanup/cleanup.py --mode full --confirm "DELETE full $EXPECTED_ACCOUNT"
+```
+
+The script verifies the production scheduler through SSM on a running host. It checks the destroy plans, removes recognized lake data, applies production teardown, and deletes the verified root disk after detachment. It checks for remaining stacks. Full cleanup also checks for shared OIDC trust and removes bootstrap resources before deleting versioned state. Never run two cleanups concurrently. If a check fails, keep the state, fix the reported issue and preview again.
+
+#### Alternative: manual local Airflow cleanup
+
+Use the same account and subnet variables from step 1. Supply your AWS session to this dedicated local container from a subshell.
+
+```bash
+(
+  eval "$(aws configure export-credentials --profile "$AWS_PROFILE" --format env)"
+  docker compose --env-file /dev/null -f infrastructure/cleanup/compose.yaml up -d --build
+)
+docker exec towersense-cleanup-cleanup-1 cat /opt/airflow/standalone_admin_password.txt
+```
+
+Sign in as `admin` at [localhost:8082](http://localhost:8082). Trigger `towersense_infrastructure_cleanup` with `preview`. Review the log. For permanent removal, trigger again with mode `full` and confirmation `DELETE full 123456789012`, substituting your actual account. For production only, enter `DELETE production 123456789012`. This DAG has no schedule. After it finishes, stop and remove the credential-bearing container with `docker stop towersense-cleanup-cleanup-1` followed by `docker rm towersense-cleanup-cleanup-1`.
+
+#### Step 3. Check what remains
+
+Run preview again. AWS may keep a KMS key pending deletion. The tool does not search for orphaned disks from earlier host replacements, old retained keys, snapshots, unrelated buckets or separately created NAT gateways. Review those separately. A shared Terraform-owned OIDC provider blocks full cleanup until its ownership is resolved. Restore missing state from backups rather than guessing ownership from names.
+
+After full cleanup, keep the empty bootstrap state and any backups secure. Before provisioning again, clear the old one-time setup run in the local setup scheduler so it cannot reuse a stale success.

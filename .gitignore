@@ -11,6 +11,7 @@ metastore_db/
 *.tfstate*
 *.tfvars
 *.tfplan
-terraform/alerts.zip
+infrastructure/terraform/alerts.zip
 
 venv/
+runtime.env

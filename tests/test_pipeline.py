@@ -65,7 +65,7 @@ class TestAlerts(unittest.TestCase):
         from pathlib import Path
         import yaml
 
-        template = Path(__file__).resolve().parents[1] / "aws" / "alerts.yaml"
+        template = Path(__file__).resolve().parents[1] / "infrastructure" / "aws" / "alerts.yaml"
         stack = yaml.safe_load(template.read_text())
         namespace = {}
         exec(stack["Resources"]["Writer"]["Properties"]["Code"]["ZipFile"], namespace)
@@ -93,7 +93,7 @@ class TestAlerts(unittest.TestCase):
 class TestCleanup(unittest.TestCase):
     def test_s3_scope(self):
         from unittest.mock import Mock
-        from terraform.cleanup import list_files
+        from infrastructure.terraform.cleanup import list_files
 
         s3 = Mock()
         s3.get_bucket_versioning.return_value = {}
@@ -111,7 +111,7 @@ class TestCleanup(unittest.TestCase):
 
     def test_batches_and_errors(self):
         from unittest.mock import Mock
-        from terraform.cleanup import remove_files
+        from infrastructure.terraform.cleanup import remove_files
 
         s3 = Mock()
         s3.delete_objects.return_value = {}
@@ -123,7 +123,7 @@ class TestCleanup(unittest.TestCase):
             remove_files(s3, "towersense-test", "123", files)
 
     def test_wrong_account(self):
-        from terraform.cleanup import check_state
+        from infrastructure.terraform.cleanup import check_state
 
         state = {"resources": [{
             "type": "aws_cloudformation_stack", "name": "alerts",

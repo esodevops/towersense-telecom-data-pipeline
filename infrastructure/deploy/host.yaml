@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: TowerSense Docker host and pipeline runtime permissions
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  PrivateSubnet:
+    Description: Select a subnet in VpcId with public IPv4 auto-assignment disabled and outbound internet access.
+    Type: AWS::EC2::Subnet::Id
+  Ubuntu:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  BucketName:
+    Type: String
+  AlertFunction:
+    Type: String
+Resources:
+  HostRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow the EC2 agent to register with Systems Manager and receive deployment commands.
+    Properties:
+      ManagedPolicyArns:
+        - Fn::Sub: arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Attach the Systems Manager role to the EC2 host.
+    Properties:
+      Roles:
+        - Ref: HostRole
+  Group:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow outbound connections while administrators access Airflow through Session Manager.
+        must:
+          - Keep inbound ports closed.
+    Properties:
+      GroupDescription: TowerSense outbound access only
+      VpcId:
+        Ref: VpcId
+  Host:
+    Type: AWS::EC2::Instance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Run Airflow, the Spark master and the Spark worker together with Docker Compose.
+        must:
+          - Use a subnet with public IPv4 auto-assignment disabled.
+          - Provide outbound access to Systems Manager, Docker Hub and Ubuntu package repositories.
+    Properties:
+      ImageId:
+        Ref: Ubuntu
+      InstanceType: t3.large
+      Tags:
+        - Key: Project
+          Value: TowerSense
+      IamInstanceProfile:
+        Ref: Profile
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      SubnetId:
+        Ref: PrivateSubnet
+      SecurityGroupIds:
+        - Fn::GetAtt: [Group, GroupId]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 50
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: false
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eu
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2 curl
+          systemctl enable --now docker
+          snap list amazon-ssm-agent || snap install amazon-ssm-agent --classic
+          snap start --enable amazon-ssm-agent
+  PipelineAccess:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Let scheduled Spark jobs publish batches and invoke the alert writer.
+    Properties:
+      Roles:
+        - Ref: HostRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::${BucketName}
+            Condition:
+              StringLike:
+                s3:prefix: towersense/*
+          - Effect: Allow
+            Action: [s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:s3:::${BucketName}/towersense/*
+          - Effect: Allow
+            Action: lambda:InvokeFunction
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AlertFunction}
+Outputs:
+  EC2InstanceId:
+    Value:
+      Ref: Host

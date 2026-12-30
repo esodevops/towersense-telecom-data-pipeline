@@ -1,0 +1,34 @@
+# Manual operator DAG. Never mount the setup DAG here.
+name: towersense-cleanup
+services:
+  cleanup:
+    build:
+      context: ../..
+    command: standalone
+    ports:
+      - "127.0.0.1:8082:8080"
+    environment:
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/cleanup-dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AWS_DEFAULT_REGION: eu-north-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Export a local AWS session}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Export a local AWS session}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      EXPECTED_ACCOUNT: ${EXPECTED_ACCOUNT:?Specify the target AWS account}
+      PRIVATE_SUBNET_ID: ${PRIVATE_SUBNET_ID:?Specify the private subnet}
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      TOWERSENSE_CLEANUP: "true"
+    volumes:
+      - cleanup_home:/opt/airflow
+      - ../../dags/towersense_cleanup.py:/opt/cleanup-dags/towersense_cleanup.py:ro
+      - ../bootstrap:/opt/infrastructure/bootstrap
+      - ../production:/opt/infrastructure/production:ro
+      - ../terraform:/opt/infrastructure/terraform:ro
+      - ../aws:/opt/infrastructure/aws:ro
+      - ../deploy:/opt/infrastructure/deploy:ro
+      - ../cleanup:/opt/infrastructure/cleanup:ro
+volumes:
+  cleanup_home:
