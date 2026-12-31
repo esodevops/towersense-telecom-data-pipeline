@@ -393,7 +393,7 @@ The setup applies Terraform automatically and creates billable resources. Review
 2. Select a local AWS profile with IAM provisioning, infrastructure and Systems Manager access. Use a session that lasts through setup. From the project root, check the account and available subnets.
 
 ```bash
-export AWS_PROFILE=sulaimon
+export AWS_PROFILE=default
 export AWS_DEFAULT_REGION=eu-north-1
 aws sts get-caller-identity
 aws iam list-open-id-connect-providers
@@ -402,11 +402,10 @@ gh auth status
 ```
 
 3. If this account already has an externally managed GitHub OIDC provider, set `reuse_github_provider = true` in `infrastructure/bootstrap/terraform.tfvars`. For an existing bootstrap state preserve its original choice. See the [bootstrap guide](infrastructure/bootstrap/README.md) for details. Skip its manual Terraform commands when using this launcher.
-4. Replace the placeholders below. Choose a subnet with public IP assignment disabled and outbound access to AWS, Docker Hub and Ubuntu repositories. The launcher checks the account and subnet settings. It cannot verify the outbound route in advance.
+4. Replace the account placeholder below. The launcher and Terraform read [host-subnet.txt](infrastructure/production/host-subnet.txt). The selected subnet assigns the EC2 host a billable public IPv4 address. The launcher verifies an active internet gateway route. The security group allows no inbound connections. Use Session Manager for access. No NAT gateway is created. Changing the subnet can replace an existing host.
 
 ```bash
 export EXPECTED_ACCOUNT=YOUR_12_DIGIT_ACCOUNT_ID
-export PRIVATE_SUBNET_ID=subnet-REPLACE
 bash infrastructure/hybrid/start.sh
 ```
 
@@ -416,7 +415,7 @@ The [setup DAG](dags/towersense_setup.py) runs once automatically on a dedicated
 docker exec towersense-setup-setup-1 cat /opt/airflow/standalone_admin_password.txt
 ```
 
-The launcher waits for SSM registration, updates `AWS_DEPLOY_ROLE_ARN` and `PRIVATE_SUBNET_ID` in the GitHub production environment and stops the setup containers. GitHub credentials stay on the host. Bootstrap state stays in `infrastructure/bootstrap/terraform.tfstate`. Back it up securely. Production uses the same versioned S3 state as CI. Both plan checks reject Terraform deletions and replacements. Changes inside CloudFormation can still replace resources.
+The launcher waits for SSM registration, updates `AWS_DEPLOY_ROLE_ARN` in the GitHub production environment and stops the setup containers. GitHub credentials stay on the host. Bootstrap state stays in `infrastructure/bootstrap/terraform.tfstate`. Back it up securely. Production uses the same versioned S3 state as CI. Both plan checks reject Terraform deletions and replacements. Changes inside CloudFormation can still replace resources.
 
 If setup fails, inspect the task logs and clear the failed task and downstream tasks after correcting the issue. Run the launcher again to resume monitoring. The persistent setup volume remembers the first run. Restarting it does not automatically repeat provisioning. To remove the setup container after an interrupted run, use `docker rm -f towersense-setup-setup-1` only after confirming Terraform is no longer running. Keep the setup volume and state files.
 
@@ -459,14 +458,13 @@ Run [cleanup.py](infrastructure/cleanup/cleanup.py) from your Mac with an author
 
 #### Step 1. Preview on your Mac
 
-From the repository root, replace the placeholders using the original account and private subnet. Keep your bootstrap state in `infrastructure/bootstrap/terraform.tfstate`.
+From the repository root, replace the account placeholder using the original AWS account. Keep your bootstrap state in `infrastructure/bootstrap/terraform.tfstate`.
 
 ```bash
 source venv/bin/activate
-export AWS_PROFILE=sulaimon
+export AWS_PROFILE=default
 export AWS_DEFAULT_REGION=eu-north-1
 export EXPECTED_ACCOUNT=YOUR_12_DIGIT_ACCOUNT_ID
-export PRIVATE_SUBNET_ID=subnet-REPLACE
 aws sts get-caller-identity
 python infrastructure/cleanup/cleanup.py
 ```

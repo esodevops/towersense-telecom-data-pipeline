@@ -4,7 +4,7 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export PATH="$tmp:$PATH" AWS_PROFILE=test EXPECTED_ACCOUNT=123456789012
-export PRIVATE_SUBNET_ID=subnet-abc LOG="$tmp/changes"
+export LOG="$tmp/changes"
 
 cat > "$tmp/aws" <<'MOCK'
 #!/bin/bash
@@ -18,7 +18,7 @@ cat > "$tmp/docker" <<'MOCK'
 #!/bin/bash
 case "$*" in
   *list-runs*) echo "[{\"state\":\"$RUN_STATUS\"}]" ;;
-  *verified-target*) echo 123456789012/subnet-abc ;;
+  *verified-target*) echo 123456789012/$(cat infrastructure/production/host-subnet.txt) ;;
   *aws_deploy_role_arn*) echo arn:aws:iam::123456789012:role/TowerSenseGitHubProduction ;;
 esac
 MOCK
@@ -29,4 +29,4 @@ if RUN_STATUS=failed bash infrastructure/hybrid/start.sh; then exit 1; fi
 test ! -e "$LOG"
 RUN_STATUS=success bash infrastructure/hybrid/start.sh
 grep -q 'variable set AWS_DEPLOY_ROLE_ARN' "$LOG"
-grep -q 'variable set PRIVATE_SUBNET_ID' "$LOG"
+test "$(wc -l < "$LOG")" -eq 1

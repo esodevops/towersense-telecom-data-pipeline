@@ -23,5 +23,5 @@ s3.put_public_access_block(**owner, PublicAccessBlockConfiguration={
 s3.put_bucket_versioning(**owner, VersioningConfiguration={"Status": "Enabled"})
 subprocess.run([
     "terraform", "init", "-lockfile=readonly", "-reconfigure",
-    f"-backend-config=bucket={bucket}", f"-backend-config=expected_bucket_owner={account}",
+    f"-backend-config=bucket={bucket}",
 ], check=True)

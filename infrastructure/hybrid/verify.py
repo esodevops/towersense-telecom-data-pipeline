@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import boto3
 
@@ -10,11 +11,21 @@ account = boto3.client("sts").get_caller_identity()["Account"]
 if account != os.environ["EXPECTED_ACCOUNT"]:
     raise SystemExit("AWS account does not match EXPECTED_ACCOUNT.")
 
-subnet_id = os.environ["TF_VAR_private_subnet_id"]
+subnet_id = (Path(__file__).resolve().parents[1] / "production/host-subnet.txt").read_text().strip()
 ec2 = boto3.client("ec2")
 subnet = ec2.describe_subnets(SubnetIds=[subnet_id])["Subnets"][0]
-if subnet["MapPublicIpOnLaunch"] or subnet["State"] != "available":
-    raise SystemExit("Choose an available subnet with public IP assignment disabled.")
+if not subnet["MapPublicIpOnLaunch"] or subnet["State"] != "available":
+    raise SystemExit("The host needs an available subnet with public IPv4 assignment enabled.")
+
+# An explicit association overrides the VPC main route table.
+tables = ec2.describe_route_tables(Filters=[{"Name": "vpc-id", "Values": [subnet["VpcId"]]}])["RouteTables"]
+selected = next((t for t in tables if any(a.get("SubnetId") == subnet_id for a in t["Associations"])), None)
+if selected is None:
+    selected = next(t for t in tables if any(a.get("Main") for a in t["Associations"]))
+if not any(route.get("DestinationCidrBlock") == "0.0.0.0/0"
+           and route.get("GatewayId", "").startswith("igw-") and route["State"] == "active"
+           for route in selected["Routes"]):
+    raise SystemExit("No active default route to an internet gateway for the host subnet.")
 print("AWS account", account, "subnet", subnet_id)
 
 if "--host" in sys.argv:
@@ -32,5 +43,4 @@ if "--host" in sys.argv:
     else:
         raise SystemExit("EC2 did not register with SSM. Check outbound access and the instance profile.")
     # Prevent a previous @once success being reused with a different subnet.
-    from pathlib import Path
     Path("/opt/airflow/verified-target").write_text(f"{account}/{subnet_id}")

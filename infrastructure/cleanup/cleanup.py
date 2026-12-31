@@ -76,7 +76,7 @@ class Plan:
         self.path = str(temp / (folder + ".tfplan"))
         flags = []
         if bucket:
-            flags = [f"-backend-config=bucket={bucket}", f"-backend-config=expected_bucket_owner={account}"]
+            flags = [f"-backend-config=bucket={bucket}"]
         self.run("init", "-lockfile=readonly", *flags)
         self.run("plan", "-destroy", "-lock=false", "-out=" + self.path)
         details = json.loads(self.run("show", "-json", self.path))
@@ -260,6 +260,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.environ["AWS_DEFAULT_REGION"] = REGION
     os.environ["AWS_REGION"] = REGION
-    os.environ["TF_VAR_private_subnet_id"] = os.environ.get("PRIVATE_SUBNET_ID", "")
     with tempfile.TemporaryDirectory() as directory:
         cleanup(args.mode, os.environ.get("EXPECTED_ACCOUNT"), args.confirm, Path(directory))

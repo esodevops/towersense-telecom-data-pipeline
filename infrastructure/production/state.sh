@@ -14,4 +14,4 @@ aws s3api put-public-access-block --bucket "$bucket" --expected-bucket-owner "$a
 aws s3api put-bucket-versioning --bucket "$bucket" --expected-bucket-owner "$account" \
   --versioning-configuration Status=Enabled
 
-terraform init -input=false -backend-config="bucket=$bucket" -backend-config="expected_bucket_owner=$account"
+terraform init -input=false -backend-config="bucket=$bucket"

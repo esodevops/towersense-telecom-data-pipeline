@@ -18,17 +18,9 @@ provider "aws" {
   region = "eu-north-1"
 }
 
-# Reuse the existing private network and its outbound route.
-variable "private_subnet_id" {
-  type = string
-  validation {
-    condition     = can(regex("^subnet-[0-9a-f]+$", var.private_subnet_id))
-    error_message = "Set PRIVATE_SUBNET_ID to an existing private subnet in eu-north-1."
-  }
-}
-
+# Pin the existing subnet so new subnets cannot silently move the host.
 data "aws_subnet" "host" {
-  id = var.private_subnet_id
+  id = trimspace(file("${path.module}/host-subnet.txt"))
 }
 
 module "pipeline" {
@@ -41,14 +33,14 @@ resource "aws_cloudformation_stack" "host" {
   capabilities  = ["CAPABILITY_IAM"]
   parameters = {
     VpcId         = data.aws_subnet.host.vpc_id
-    PrivateSubnet = data.aws_subnet.host.id
+    HostSubnet    = data.aws_subnet.host.id
     BucketName    = module.pipeline.bucket_name
     AlertFunction = module.pipeline.alert_function
   }
   lifecycle {
     precondition {
-      condition     = !data.aws_subnet.host.map_public_ip_on_launch
-      error_message = "The host subnet must have automatic public IPv4 assignment disabled."
+      condition     = data.aws_subnet.host.map_public_ip_on_launch
+      error_message = "The host subnet must have automatic public IPv4 assignment enabled."
     }
   }
 }

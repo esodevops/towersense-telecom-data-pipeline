@@ -9,7 +9,7 @@ Under **Settings → Environments**, create `production`. Allow deployments only
 ## 2. Verify the AWS account
 
 ```bash
-export AWS_PROFILE=sulaimon
+export AWS_PROFILE=default
 export AWS_DEFAULT_REGION=eu-north-1
 aws sts get-caller-identity
 aws iam list-open-id-connect-providers --query 'OpenIDConnectProviderList[].Arn'
@@ -47,11 +47,10 @@ Expect a role, two managed policies, two attachments and optionally one OIDC pro
 
 ## 5. Connect GitHub
 
-Copy the ARN into the `production` environment variable `AWS_DEPLOY_ROLE_ARN`. Set `PRIVATE_SUBNET_ID` to an existing private subnet with outbound access. Alternatively, with the GitHub CLI signed in and the environment already restricted, run these commands from this directory after replacing the subnet placeholder.
+Copy the ARN into the `production` environment variable `AWS_DEPLOY_ROLE_ARN`. Alternatively, with the GitHub CLI signed in and the environment already restricted, run these commands from this directory.
 
 ```bash
 gh variable set AWS_DEPLOY_ROLE_ARN --env production --body "$(terraform output -raw aws_deploy_role_arn)"
-gh variable set PRIVATE_SUBNET_ID --env production --body subnet-REPLACE
 gh variable list --env production
 cd ../..
 ```

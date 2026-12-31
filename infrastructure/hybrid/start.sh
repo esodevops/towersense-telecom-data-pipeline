@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Run from the repository root. Keep GitHub credentials on the host.
 set -euo pipefail
-: "${AWS_PROFILE:?Choose your local AWS profile}"
+export AWS_PROFILE="${AWS_PROFILE:-default}"
 : "${EXPECTED_ACCOUNT:?Set the expected 12-digit AWS account ID}"
-: "${PRIVATE_SUBNET_ID:?Choose the private subnet in eu-north-1}"
+subnet=$(cat infrastructure/production/host-subnet.txt)
 export AWS_DEFAULT_REGION=eu-north-1
-export EXPECTED_ACCOUNT PRIVATE_SUBNET_ID
+export EXPECTED_ACCOUNT
 repo=esodevops/towersense-telecom-data-pipeline
 compose=(docker compose --env-file /dev/null -f infrastructure/hybrid/compose.yaml)
 
 # Confirm access before creating billable resources.
 gh api "repos/$repo/environments/production" --silent
-if [[ $(aws sts get-caller-identity --query Account --output text) != "$EXPECTED_ACCOUNT" ]]; then
+if [[ $(aws sts get-caller-identity --profile "$AWS_PROFILE" --query Account --output text) != "$EXPECTED_ACCOUNT" ]]; then
   echo "Wrong AWS account." >&2
   exit 1
 fi
@@ -37,14 +37,13 @@ for attempt in {1..180}; do
   case "$status" in
     success)
       target=$("${compose[@]}" exec -T setup cat /opt/airflow/verified-target)
-      if [[ "$target" != "$EXPECTED_ACCOUNT/$PRIVATE_SUBNET_ID" ]]; then
+      if [[ "$target" != "$EXPECTED_ACCOUNT/$subnet" ]]; then
         echo "The completed setup belongs to another account or subnet." >&2
         exit 1
       fi
       role=$("${compose[@]}" exec -T setup terraform -chdir=/opt/infra/bootstrap output -raw aws_deploy_role_arn)
       [[ "$role" == "arn:aws:iam::$EXPECTED_ACCOUNT:role/TowerSenseGitHubProduction" ]]
       gh variable set AWS_DEPLOY_ROLE_ARN --repo "$repo" --env production --body "$role"
-      gh variable set PRIVATE_SUBNET_ID --repo "$repo" --env production --body "$PRIVATE_SUBNET_ID"
       "${compose[@]}" down
       echo "Ready. Push cicd-pipeline to deploy the application."
       exit 0 ;;

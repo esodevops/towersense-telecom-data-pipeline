@@ -3,8 +3,8 @@ Description: TowerSense Docker host and pipeline runtime permissions
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
-  PrivateSubnet:
-    Description: Select a subnet in VpcId with public IPv4 auto-assignment disabled and outbound internet access.
+  HostSubnet:
+    Description: Select a subnet in VpcId with public IPv4 auto-assignment enabled and outbound internet access.
     Type: AWS::EC2::Subnet::Id
   Ubuntu:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
@@ -53,7 +53,7 @@ Resources:
       com.aws.cloudformation.Context:
         why: Run Airflow, the Spark master and the Spark worker together with Docker Compose.
         must:
-          - Use a subnet with public IPv4 auto-assignment disabled.
+          - Use a public subnet for outbound access and keep all inbound ports closed.
           - Provide outbound access to Systems Manager, Docker Hub and Ubuntu package repositories.
     Properties:
       ImageId:
@@ -68,7 +68,7 @@ Resources:
         HttpTokens: required
         HttpPutResponseHopLimit: 2
       SubnetId:
-        Ref: PrivateSubnet
+        Ref: HostSubnet
       SecurityGroupIds:
         - Fn::GetAtt: [Group, GroupId]
       BlockDeviceMappings:

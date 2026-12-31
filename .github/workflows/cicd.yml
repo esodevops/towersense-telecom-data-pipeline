@@ -120,8 +120,6 @@ jobs:
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      TF_VAR_private_subnet_id: ${{ vars.PRIVATE_SUBNET_ID }}
     permissions:
       contents: read
       id-token: write
