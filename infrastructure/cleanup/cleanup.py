@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -69,14 +70,31 @@ def validate_changes(changes, folder, account):
     return result
 
 
+def provider_flags(folder, platform):
+    """Reuse the pinned AWS provider while isolating each cleanup backend."""
+    lock = (folder / ".terraform.lock.hcl").read_text()
+    match = re.search(r'provider "registry[.]terraform[.]io/hashicorp/aws"\s*[{]\s*version\s*=\s*"([0-9.]+)"', lock)
+    if not match:
+        return []
+    version = match.group(1)
+    for project in (folder, ROOT / "terraform", ROOT / "production", ROOT / "bootstrap"):
+        mirror = project / ".terraform/providers"
+        package = mirror / "registry.terraform.io/hashicorp/aws" / version / platform
+        if any(p.is_file() for p in package.glob(f"terraform-provider-aws_v{version}*")):
+            print(f"Using local AWS provider {version} for {platform}", flush=True)
+            return [f"-plugin-dir={mirror}"]
+    return []
+
+
 class Plan:
     def __init__(self, folder, temp, account, bucket=None):
         self.folder = ROOT / folder
         self.env = dict(os.environ, TF_DATA_DIR=str(temp / folder), TF_INPUT="false")
         self.path = str(temp / (folder + ".tfplan"))
-        flags = []
+        platform = json.loads(self.run("version", "-json"))["platform"]
+        flags = provider_flags(self.folder, platform)
         if bucket:
-            flags = [f"-backend-config=bucket={bucket}"]
+            flags.append(f"-backend-config=bucket={bucket}")
         self.run("init", "-lockfile=readonly", *flags)
         self.run("plan", "-destroy", "-lock=false", "-out=" + self.path)
         details = json.loads(self.run("show", "-json", self.path))

@@ -383,9 +383,15 @@ The `ci-pipeline` branch publishes `topdandy/towersense:ci`. The `cicd-pipeline`
 
 Terraform validation, Compose validation and tests inside both AMD64 and ARM64 images precede publication. Docker Hub gets architecture-specific staging tags plus `topdandy/towersense-prod:cicd` and `cicd-<commit-sha>`. Deployment uses the immutable multi-platform digest. Compose defaults to `topdandy/towersense-prod:cicd` for all three services. Use `docker compose up -d --pull always` to fetch the latest published build. Set `TOWERSENSE_IMAGE` to override the tag or pin a digest.
 
-### Hybrid setup with local Airflow
+### Deploy from a push
 
-Run this once for a fresh environment. The local scheduler provisions IAM, the data lake, alerts and EC2. A push to `cicd-pipeline` then delivers the containers. Production Airflow runs the daily batches. Your Mac can be off after the handoff.
+Once the [GitHub identity](infrastructure/bootstrap/README.md) is in place, use the [automatic deployment](#automatic-deployment) for every release, including the first push after production cleanup. GitHub needs the production variable `AWS_DEPLOY_ROLE_ARN`, both Docker Hub secrets and access to the existing subnet. Local Airflow can stay off.
+
+**Use production cleanup between deployments.** It removes application data and compute while retaining the GitHub identity and versioned Terraform state bucket. The bucket may incur storage and request charges. Reserve full cleanup for permanent decommissioning. After full cleanup, restore the [bootstrap identity](infrastructure/bootstrap/README.md) once before pushing again.
+
+### Optional hybrid setup with local Airflow
+
+Use this alternative for initial setup or recovery if you want to provision the application locally before the first push. The local scheduler provisions IAM, the data lake, alerts and EC2. A push to `cicd-pipeline` then delivers the containers. Production Airflow runs the daily batches. Your Mac can be off after the handoff.
 
 **Before starting**
 

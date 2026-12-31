@@ -1,3 +1,5 @@
+import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -7,6 +9,19 @@ ACCOUNT = "123456789012"
 
 
 class CleanupTests(unittest.TestCase):
+    def test_provider_must_match_lock_and_platform(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(tool, "ROOT", Path(temp)):
+            folder = Path(temp)
+            (folder / ".terraform.lock.hcl").write_text(
+                'provider "registry.terraform.io/hashicorp/aws" {\n version = "5.100.0"\n}')
+            mirror = folder / "terraform/.terraform/providers"
+            package = mirror / "registry.terraform.io/hashicorp/aws/5.100.0/darwin_arm64"
+            package.mkdir(parents=True)
+            self.assertEqual(tool.provider_flags(folder, "darwin_arm64"), [])
+            (package / "terraform-provider-aws_v5.100.0_x5").touch()
+            self.assertEqual(tool.provider_flags(folder, "linux_amd64"), [])
+            self.assertEqual(tool.provider_flags(folder, "darwin_arm64"), [f"-plugin-dir={mirror}"])
+
     def test_unrelated_state_and_active_lock(self):
         for key in ["another/project", tool.KEY + ".tflock"]:
             s3 = MagicMock()
