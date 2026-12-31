@@ -7,7 +7,7 @@ export COMPOSE_PROJECT_NAME=towersense
 export COMPOSE_FILE=compose.yaml:infrastructure/deploy/health.yaml
 
 # 1. Download the exact image tested by GitHub Actions.
-image="topdandy/towersense@$1"
+image="topdandy/towersense-prod@$1"
 docker pull "$image"
 echo "$image" > image
 

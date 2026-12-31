@@ -2,6 +2,9 @@
 name: towersense-setup
 services:
   setup:
+    image: towersense-production:latest
+    container_name: towersense-production
+    pull_policy: build
     build:
       context: ../..
     command: standalone

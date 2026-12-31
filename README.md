@@ -229,13 +229,13 @@ Type `exit()` to return to the terminal. Recreate the views when you start a new
 
 ## Spark in Docker
 
-[Compose](compose.yaml) uses the [Dockerfile](Dockerfile) to run a Spark master, one worker with two cores and 2 GB of executor capacity, and Airflow. Start Docker Desktop first. Create `.env` only if you do not already have one.
+[Compose](compose.yaml) uses the published Docker Hub image to run a Spark master, one worker with two cores and 2 GB of executor capacity, and Airflow. Start Docker Desktop first. Create `.env` only if you do not already have one.
 
 ```bash
 test -f .env || cp .env.example .env
 mkdir -p data
 docker compose config --quiet
-docker compose up -d --build master worker
+docker compose up -d --pull always master worker
 docker compose ps
 ```
 
@@ -315,7 +315,7 @@ Lambda writes one DynamoDB record per `batch_id` and `tower_id`. Repeating an al
 3. Unpause **towersense** and trigger a run. Open the graph and inspect each task's logs. Airflow passes the logical date as the batch date.
 
 ```bash
-docker compose up -d --build
+docker compose up -d --pull always
 docker compose ps
 docker compose exec airflow cat /opt/airflow/standalone_admin_password.txt
 ```
@@ -335,7 +335,7 @@ docker compose logs --tail 50 master worker
 docker compose down
 ```
 
-Stopping Docker leaves AWS resources in place. Rebuild the image after editing Python pipeline files. The DAG, Terraform directory, AWS templates and local data are mounted into Airflow.
+Stopping Docker leaves AWS resources in place. For unpublished Python changes, run `docker build -t towersense:local .` and then `TOWERSENSE_IMAGE=towersense:local docker compose up -d --pull never`. The DAG, Terraform directory, AWS templates and local data are mounted into Airflow.
 
 ## Clean up AWS
 
@@ -379,7 +379,9 @@ terraform -chdir=infrastructure/terraform fmt -check
 
 [GitHub Actions](.github/workflows/cicd.yml) checks pull requests to `main` and pushes to `cicd-pipeline`. Only pushes to `cicd-pipeline` publish and deploy. Merging into main does not enable production deployment from main.
 
-Terraform validation, Compose validation and tests inside both AMD64 and ARM64 images precede publication. Docker Hub gets architecture-specific staging tags plus `topdandy/towersense:cicd` and `cicd-<commit-sha>`. Deployment uses the immutable multi-platform digest. Local builds still default to `towersense:local`. To run the published image locally, use `TOWERSENSE_IMAGE=topdandy/towersense:cicd docker compose up -d --no-build --pull always`.
+The `ci-pipeline` branch publishes `topdandy/towersense:ci`. The `cicd-pipeline` branch publishes to the separate `topdandy/towersense-prod` repository. Ensure the Docker Hub token can push there and the EC2 host can pull it. The local setup scheduler uses the image `towersense-production:latest` and container name `towersense-production`.
+
+Terraform validation, Compose validation and tests inside both AMD64 and ARM64 images precede publication. Docker Hub gets architecture-specific staging tags plus `topdandy/towersense-prod:cicd` and `cicd-<commit-sha>`. Deployment uses the immutable multi-platform digest. Compose defaults to `topdandy/towersense-prod:cicd` for all three services. Use `docker compose up -d --pull always` to fetch the latest published build. Set `TOWERSENSE_IMAGE` to override the tag or pin a digest.
 
 ### Hybrid setup with local Airflow
 
@@ -412,12 +414,12 @@ bash infrastructure/hybrid/start.sh
 The [setup DAG](dags/towersense_setup.py) runs once automatically on a dedicated local Airflow instance at [localhost:8081](http://localhost:8081). To sign in as admin, open another terminal and run
 
 ```bash
-docker exec towersense-setup-setup-1 cat /opt/airflow/standalone_admin_password.txt
+docker exec towersense-production cat /opt/airflow/standalone_admin_password.txt
 ```
 
 The launcher waits for SSM registration, updates `AWS_DEPLOY_ROLE_ARN` in the GitHub production environment and stops the setup containers. GitHub credentials stay on the host. Bootstrap state stays in `infrastructure/bootstrap/terraform.tfstate`. Back it up securely. Production uses the same versioned S3 state as CI. Both plan checks reject Terraform deletions and replacements. Changes inside CloudFormation can still replace resources.
 
-If setup fails, inspect the task logs and clear the failed task and downstream tasks after correcting the issue. Run the launcher again to resume monitoring. The persistent setup volume remembers the first run. Restarting it does not automatically repeat provisioning. To remove the setup container after an interrupted run, use `docker rm -f towersense-setup-setup-1` only after confirming Terraform is no longer running. Keep the setup volume and state files.
+If setup fails, inspect the task logs and clear the failed task and downstream tasks after correcting the issue. Run the launcher again to resume monitoring. The persistent setup volume remembers the first run. Restarting it does not automatically repeat provisioning. To remove the setup container after an interrupted run, use `docker rm -f towersense-production` only after confirming Terraform is no longer running. Keep the setup volume and state files.
 
 ### Automatic deployment
 

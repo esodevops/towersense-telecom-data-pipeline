@@ -1,14 +1,10 @@
 services:
   master:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${TOWERSENSE_IMAGE:-towersense:local}
+    image: ${TOWERSENSE_IMAGE:-topdandy/towersense-prod:cicd}
     entrypoint: ["spark-class", "org.apache.spark.deploy.master.Master", "--host", "master"]
 
   worker:
-    image: ${TOWERSENSE_IMAGE:-towersense:local}
-    pull_policy: never
+    image: ${TOWERSENSE_IMAGE:-topdandy/towersense-prod:cicd}
     depends_on: [master]
     entrypoint: ["spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2",
                  "--memory", "2g", "--work-dir", "/tmp/work", "spark://master:7077"]
@@ -16,8 +12,7 @@ services:
       - ./data:/opt/towersense/data
 
   airflow:
-    image: ${TOWERSENSE_IMAGE:-towersense:local}
-    pull_policy: never
+    image: ${TOWERSENSE_IMAGE:-topdandy/towersense-prod:cicd}
     command: standalone
     depends_on: [worker]
     ports:

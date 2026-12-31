@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, WaiterError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
@@ -134,7 +134,17 @@ CHECK
 fi"""
     result = ssm.send_command(InstanceIds=[instance], DocumentName="AWS-RunShellScript",
                               Parameters={"commands": [command]})
-    ssm.get_waiter("command_executed").wait(CommandId=result["Command"]["CommandId"], InstanceId=instance)
+    command_id = result["Command"]["CommandId"]
+    try:
+        ssm.get_waiter("command_executed").wait(CommandId=command_id, InstanceId=instance)
+    except WaiterError as error:
+        detail = error.last_response.get("StandardErrorContent", "").strip()
+        if "Pause towersense and wait for active batches." in detail:
+            raise RuntimeError(
+                "Cleanup stopped before deletion. Pause the production towersense DAG, "
+                "wait for running and queued batches to finish, then retry."
+            ) from None
+        raise RuntimeError(f"Airflow safety check failed. Review SSM command {command_id}.") from error
 
 
 def root_disk(ec2, host):

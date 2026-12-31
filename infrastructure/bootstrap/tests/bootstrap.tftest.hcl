@@ -37,7 +37,7 @@ run "existing_provider" {
   assert {
     condition = jsondecode(aws_iam_role.github.assume_role_policy).Statement[0].Condition.StringEquals == ({
       "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-      "token.actions.githubusercontent.com:sub" = "repo:esodevops/towersense-telecom-data-pipeline:environment:production"
+      "token.actions.githubusercontent.com:sub" = "repo:esodevops@258183895/towersense-telecom-data-pipeline@1515691391:environment:production"
     })
     error_message = "Trust must match the production environment."
   }

@@ -26,7 +26,7 @@ unset session
 
 "${compose[@]}" up -d --build
 echo "Watch towersense_setup at http://localhost:8081"
-echo "Read the initial admin password with docker exec towersense-setup-setup-1 cat /opt/airflow/standalone_admin_password.txt"
+echo "Read the initial admin password with docker exec towersense-production cat /opt/airflow/standalone_admin_password.txt"
 
 # Wait for the scheduler's one-time run. Never push code from the setup script.
 for attempt in {1..180}; do

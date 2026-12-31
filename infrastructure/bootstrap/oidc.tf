@@ -6,7 +6,7 @@ variable "reuse_github_provider" {
 
 locals {
   issuer  = "token.actions.githubusercontent.com"
-  subject = "repo:esodevops/towersense-telecom-data-pipeline:environment:production"
+  subject = "repo:esodevops@258183895/towersense-telecom-data-pipeline@1515691391:environment:production"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {

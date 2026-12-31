@@ -56,7 +56,7 @@ jobs:
     needs: checks
     runs-on: ubuntu-latest
     env:
-      IMAGE: topdandy/towersense
+      IMAGE: topdandy/towersense-prod
       BUILD: build-${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
       digest: ${{ steps.publish.outputs.digest }}

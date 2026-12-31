@@ -41,6 +41,15 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             tool.check_provider(iam, {tool.PROVIDER: {"arn": "shared"}})
 
+    def test_unpaused_airflow_explains_blocker(self):
+        ssm = MagicMock()
+        ssm.get_waiter.return_value.wait.side_effect = tool.WaiterError(
+            name="command_executed", reason="Failed",
+            last_response={"StandardErrorContent": "Pause towersense and wait for active batches."},
+        )
+        with self.assertRaisesRegex(RuntimeError, "Pause the production towersense DAG"):
+            tool.check_idle(ssm, "i-test")
+
     def test_disk_must_have_marker(self):
         ec2 = MagicMock()
         ec2.describe_volumes.return_value = {"Volumes": [{"Attachments": []}]}
