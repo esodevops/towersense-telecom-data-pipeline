@@ -1,0 +1,177 @@
+name: TowerSense CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [cicd-pipeline]
+
+permissions:
+  contents: read
+
+# Let a running deployment finish before starting another.
+concurrency:
+  group: towersense-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: 1. Check the configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+
+      - name: Test GitHub OIDC setup with a mock AWS provider
+        working-directory: infrastructure/bootstrap
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+
+      - name: Validate Terraform without deploying anything
+        working-directory: infrastructure/production
+        run: |
+          terraform fmt -check -recursive ..
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Check Compose and deployment scripts
+        run: |
+          cp .env.example .env
+          touch runtime.env
+          bash -n infrastructure/production/state.sh
+          bash -n infrastructure/hybrid/start.sh
+          bash -n infrastructure/hybrid/plan.sh
+          python -m compileall -q infrastructure/hybrid
+          bash infrastructure/hybrid/test.sh
+          docker compose -f compose.yaml -f infrastructure/deploy/health.yaml config --quiet
+          bash -n infrastructure/deploy/send.sh
+          bash -n infrastructure/deploy/apply.sh
+
+  image:
+    name: 2. Build, test and publish
+    needs: checks
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: topdandy/towersense-prod
+      BUILD: build-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Enable ARM64 emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and test AMD64
+        run: |
+          docker buildx build --platform linux/amd64 --load --provenance=false -t "$IMAGE:$BUILD-amd64" .
+          bash .github/test-image.sh "$IMAGE:$BUILD-amd64"
+
+      - name: Build and test ARM64
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/arm64
+        run: |
+          docker buildx build --platform linux/arm64 --load --provenance=false -t "$IMAGE:$BUILD-arm64" .
+          bash .github/test-image.sh "$IMAGE:$BUILD-arm64"
+
+      # Pull requests stop here. Only pushes to cicd-pipeline publish images.
+      - name: Sign in to Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Upload both tested images
+        if: github.event_name == 'push'
+        run: |
+          docker push "$IMAGE:$BUILD-amd64"
+          docker push "$IMAGE:$BUILD-arm64"
+
+      - name: Combine both architectures under one Docker Hub release
+        if: github.event_name == 'push'
+        id: publish
+        run: |
+          docker buildx imagetools create \
+            --tag "$IMAGE:cicd" \
+            --tag "$IMAGE:cicd-$GITHUB_SHA" \
+            --metadata-file release.json \
+            "$IMAGE:$BUILD-amd64" "$IMAGE:$BUILD-arm64"
+
+          # Verify both platforms and pass the exact release ID to EC2.
+          docker buildx imagetools inspect "$IMAGE:cicd-$GITHUB_SHA" --raw > platforms.json
+          jq -e '[.manifests[].platform.architecture] | contains(["amd64","arm64"])' platforms.json
+          digest=$(jq -er '."containerimage.descriptor".digest' release.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: 3. Provision AWS and deploy to EC2
+    needs: image
+    if: github.event_name == 'push'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sign in to AWS with the deployment role
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - name: Prepare the private Terraform state bucket
+        working-directory: infrastructure/production
+        run: bash state.sh
+
+      - name: Review the plan automatically and block deletions
+        working-directory: infrastructure/production
+        run: |
+          terraform plan -input=false -lock-timeout=5m -out=release.tfplan
+          terraform show -json release.tfplan |
+            jq -e 'all(.resource_changes[]?; .change.actions | index("delete") == null)'
+
+      - name: Apply the checked plan and read the deployment settings
+        working-directory: infrastructure/production
+        run: |
+          terraform apply -input=false release.tfplan
+          echo "INSTANCE=$(terraform output -raw instance_id)" >> "$GITHUB_ENV"
+          echo "BUCKET=$(terraform output -raw bucket_name)" >> "$GITHUB_ENV"
+          echo "FUNCTION=$(terraform output -raw alert_function)" >> "$GITHUB_ENV"
+
+      - name: Wait for EC2 and Systems Manager
+        run: |
+          aws ec2 wait instance-running --instance-ids "$INSTANCE"
+          for attempt in {1..60}; do
+            status=$(aws ssm describe-instance-information \
+              --filters "Key=InstanceIds,Values=$INSTANCE" \
+              --query 'InstanceInformationList[0].PingStatus' --output text)
+            if [ "$status" = Online ]; then exit 0; fi
+            sleep 10
+          done
+          echo "The EC2 host did not register with Systems Manager."
+          exit 1
+
+      - name: Send the release to EC2 and wait for the result
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: bash infrastructure/deploy/send.sh

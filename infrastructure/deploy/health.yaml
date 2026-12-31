@@ -1,0 +1,39 @@
+# EC2 only. Compose waits for both checks before accepting a release.
+services:
+  master:
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json
+          from urllib.request import urlopen
+          spark = json.load(urlopen("http://localhost:8080/json/", timeout=4))
+          if spark["aliveworkers"] < 1:
+              raise SystemExit("Waiting for a Spark worker")
+      interval: 5s
+      timeout: 6s
+      retries: 36
+
+  airflow:
+    env_file:
+      - ./runtime.env
+    environment:
+      TOWERSENSE_MANAGED: "true"
+      AWS_DEFAULT_REGION: eu-north-1
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import json
+          from urllib.request import urlopen
+          airflow = json.load(urlopen("http://localhost:8080/health", timeout=4))
+          for service in ["scheduler", "metadatabase"]:
+              if airflow[service]["status"] != "healthy":
+                  raise SystemExit(f"Waiting for {service}")
+      interval: 5s
+      timeout: 6s
+      retries: 36

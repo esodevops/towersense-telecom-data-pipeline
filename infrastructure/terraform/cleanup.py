@@ -1,4 +1,4 @@
-"""Preview by default. Run from the project root with python terraform/cleanup.py."""
+"""Preview by default. Run from the project root with python infrastructure/terraform/cleanup.py."""
 import argparse
 import json
 import os
