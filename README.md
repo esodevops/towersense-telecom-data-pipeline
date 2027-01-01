@@ -1,10 +1,12 @@
+[![TowerSense CI/CD](https://github.com/esodevops/towersense-telecom-data-pipeline/actions/workflows/cicd.yml/badge.svg)](https://github.com/esodevops/towersense-telecom-data-pipeline/actions/workflows/cicd.yml)
+
 # TowerSense | Telecom network intelligence
 
 TowerSense helps Duma Mobile investigate dropped calls, weak signals and customer complaints. It generates a day of synthetic telecom data, cleans it with PySpark, and produces reports and tower alerts. The [project brief](docs/towersense.pdf) describes the business case.
 
 **Start locally.** You can run all three data tasks and query their results without an AWS account, Docker or a database server. For scheduled runs, Airflow starts Terraform first and then runs the same Python tasks on a Docker Spark cluster.
 
-[Quick start](#quick-start) · [Data pipeline](#data-pipeline) · [SQL examples](#query-the-data) · [Docker](#spark-in-docker) · [AWS](#aws-setup) · [Airflow](#schedule-with-airflow) · [Cleanup](#clean-up-aws) 
+[Quick start](#quick-start) · [Data pipeline](#data-pipeline) · [SQL examples](#query-the-data) · [Docker](#spark-in-docker) · [AWS](#aws-setup) · [Airflow](#schedule-with-airflow) · [Cleanup](#clean-up-aws)
 
 ## Quick start
 
@@ -92,10 +94,10 @@ python pipeline.py --step silver --date 2026-12-01 --rows 10000
 python pipeline.py --step gold --date 2026-12-01
 ```
 
-| Option     | Default                     | Meaning                                           |
-| ---------- | --------------------------- | ------------------------------------------------- |
-| `--step` | `all`                     | Run `bronze`, `silver`, `gold` or all three |
-| `--date` | Today's date                | Select a batch using `YYYY-MM-DD`               |
+| Option     | Default                        | Meaning                                           |
+| ---------- | ------------------------------ | ------------------------------------------------- |
+| `--step` | `all`                        | Run `bronze`, `silver`, `gold` or all three |
+| `--date` | Today's date                   | Select a batch using `YYYY-MM-DD`               |
 | `--rows` | `SESSION_COUNT` or 1,000,000 | Number of session IDs before duplicates           |
 
 Use the same date and session count for Bronze and Silver. For the default batch, allow disk space for CSV files, Parquet and Spark temporary files.
