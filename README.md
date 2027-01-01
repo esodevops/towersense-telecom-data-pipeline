@@ -1,10 +1,12 @@
+[![TowerSense CI/CD](https://github.com/esodevops/towersense-telecom-data-pipeline/actions/workflows/cicd.yml/badge.svg)](https://github.com/esodevops/towersense-telecom-data-pipeline/actions/workflows/cicd.yml)
+
 # TowerSense | Telecom network intelligence
 
 TowerSense helps Duma Mobile investigate dropped calls, weak signals and customer complaints. It generates a day of synthetic telecom data, cleans it with PySpark, and produces reports and tower alerts. The [project brief](docs/towersense.pdf) describes the business case.
 
 **Start locally.** You can run all three data tasks and query their results without an AWS account, Docker or a database server. For scheduled runs, Airflow starts Terraform first and then runs the same Python tasks on a Docker Spark cluster.
 
-[Quick start](#quick-start) · [Data pipeline](#data-pipeline) · [SQL examples](#query-the-data) · [Docker](#spark-in-docker) · [AWS](#aws-setup) · [Airflow](#schedule-with-airflow) · [Cleanup](#clean-up-aws) 
+[Quick start](#quick-start) · [Data pipeline](#data-pipeline) · [SQL examples](#query-the-data) · [Docker](#spark-in-docker) · [AWS](#aws-setup) · [Airflow](#schedule-with-airflow) · [Cleanup](#clean-up-aws)
 
 ## Quick start
 
@@ -92,10 +94,10 @@ python pipeline.py --step silver --date 2026-12-01 --rows 10000
 python pipeline.py --step gold --date 2026-12-01
 ```
 
-| Option     | Default                     | Meaning                                           |
-| ---------- | --------------------------- | ------------------------------------------------- |
-| `--step` | `all`                     | Run `bronze`, `silver`, `gold` or all three |
-| `--date` | Today's date                | Select a batch using `YYYY-MM-DD`               |
+| Option     | Default                        | Meaning                                           |
+| ---------- | ------------------------------ | ------------------------------------------------- |
+| `--step` | `all`                        | Run `bronze`, `silver`, `gold` or all three |
+| `--date` | Today's date                   | Select a batch using `YYYY-MM-DD`               |
 | `--rows` | `SESSION_COUNT` or 1,000,000 | Number of session IDs before duplicates           |
 
 Use the same date and session count for Bronze and Silver. For the default batch, allow disk space for CSV files, Parquet and Spark temporary files.
@@ -371,4 +373,28 @@ python -m unittest discover -s tests -v
 python pipeline.py --help
 docker compose config --quiet
 terraform -chdir=terraform fmt -check
+```
+
+## CI and Docker Hub
+
+[GitHub Actions](.github/workflows/ci.yml) checks pushes to `ci-pipeline` and pull requests targeting `main`. It validates Terraform and Compose, builds the image, then runs the unit tests, CLI check and Airflow DAG import inside that image without network access. CI does not provision AWS or run the DAGs.
+
+Only successful pushes to `ci-pipeline` publish images. Create a Docker Hub repository named `towersense` under your username and add two repository secrets under **GitHub → Settings → Secrets and variables → Actions**.
+
+- `DOCKERHUB_USERNAME` is your Docker Hub username.
+- `DOCKERHUB_TOKEN` is a Docker Hub access token with read and write permissions.
+
+Missing credentials produce a warning and skip publishing. After adding them, rerun the branch workflow or push another commit. The image gets the tags `ci` and `ci-<full-commit-sha>`. Merging into main does not publish `latest`.
+
+To reproduce the image checks from the project root, run `docker build -t towersense:ci .` followed by `bash .github/test-image.sh`.
+
+CI tests both `linux/amd64` and `linux/arm64` before publishing. Docker selects the matching variant from either shared tag. Each run also leaves two architecture-specific `build-*` tags in Docker Hub. Linux hosts and Docker Desktop on macOS and Windows can use these images with Linux containers enabled. Apple Silicon uses ARM64 directly.
+
+To use the published image, complete the local configuration above and run the following from the matching checkout. Sign in with `docker login` first for private images. Compose mounts the local DAG over the bundled copy.
+
+```bash
+IMAGE=your-dockerhub-username/towersense:ci
+docker pull "$IMAGE"
+docker tag "$IMAGE" towersense:local
+docker compose up -d --no-build
 ```
